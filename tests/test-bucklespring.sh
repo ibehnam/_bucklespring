@@ -817,20 +817,6 @@ test_interactive_build_popup_is_words() {
   touch -t 201901010000 "$FAKE_BUCKLE_DIR/source.c"
 }
 
-test_failed_build_popup_holds_and_preserves_rc() {
-  local fail_dir="$TS_TMP/failing build" output rc
-  mkdir -p "$fail_dir"
-  printf '#!/usr/bin/env bash\nprintf "build failed visibly\\n"\nexit 7\n' > "$TS_SHIMDIR/make"
-  chmod +x "$TS_SHIMDIR/make"
-  output=$(printf q | bash "$BUCKLE" build-popup "$fail_dir" 2>&1); rc=$?
-  assert_eq "buckle build popup: failed build rc survives the hold" "7" "$rc"
-  assert_contains "buckle build popup: failure output remains readable" \
-    "$output" "build failed visibly"
-  assert_contains "buckle build popup: failure still reaches the any-key hold" \
-    "$output" "press any key to close"
-  rm -f "$TS_SHIMDIR/make"
-}
-
 test_native_menu_authority
 test_menu_sticky
 test_menu_permission_row
@@ -856,7 +842,6 @@ test_forced_restore_restarts_only_new_code
 test_restore_relaunches_a_previous_servers_holder
 test_unattended_build_is_quiet
 test_interactive_build_popup_is_words
-test_failed_build_popup_holds_and_preserves_rc
 
 # --- Isolation: this suite never touches the machine's live daemon ------------
 # Twice a sandboxed suite reached bucklespring's reconciler, read no intent from its own

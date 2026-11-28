@@ -267,14 +267,6 @@ _build() {                               # directory
   (cd "$1" && make)
 }
 
-build_popup() {                          # internal popup-body arm
-  local dir=${1:?missing build directory} rc=0
-  _build "$dir" || rc=$?
-  printf '\npress any key to close\n'
-  IFS= read -rsn1 _ || true
-  exit "$rc"
-}
-
 # ---------------------------------------------------------------------------
 # Lifecycle.
 
@@ -563,6 +555,5 @@ case "${1:-}" in
   restore)       reconcile_intent ;;
   icon-refresh)  refresh_icon ;;
   open-perms)    open_perms ;;
-  build-popup)   build_popup "${2:?missing build directory}" ;;
   *)             printf 'Usage: plugin.sh init|teardown|purge|doctor|attach|menu|start|stop|toggle|gain|quiet-commit|menu-authority|profile-valid|restore|icon-refresh|open-perms\n'; exit 1 ;;
 esac
