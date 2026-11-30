@@ -28,6 +28,9 @@ export TMUX_CONFIG_DIR
 BUCKLE="$HERE/../plugin.sh"
 REAL_BUCKLE_BIN="$HERE/../buckle"
 
+# tmuxd through the harness preflight: run.sh --fast builds nothing, and ttmuxd_require
+# leaves this suite to the gate there instead of failing every daemon case.
+ttmuxd_require
 tsetup
 export XDG_CACHE_HOME="$TS_TMP/cache"
 export XDG_STATE_HOME="$TS_TMP/state"
@@ -40,7 +43,7 @@ export TMUX_PLUGINS_MACHINE_CONFIG="$TS_TMP/plugins.machine"
 # isolated server and seed its state store and allowlist, or every write lands on the live
 # server while the assertions read this one (docs/testing.md).
 PERSIST="$TMUX_CONFIG_DIR/AI/tmux-status-persist.sh"
-export TMUXD_BIN="${TMUXD_TEST_BIN:-$TMUX_CONFIG_DIR/modules/tmuxd/target/release/tmuxd}"
+export TMUXD_BIN="$TMUXD_TEST_BIN"
 export TMUXD_SOCKET_ARGS="-L $TS_SOCK"
 gtimeout 2m "$TMUXD_BIN" state init
 gtimeout 2m bash "$PERSIST" bootstrap
