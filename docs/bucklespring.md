@@ -71,7 +71,7 @@ leaf watches, and the holder's pid an exit watch, so the cell turns red the inst
 dies. The menu's Input Monitoring row and the doctor read the published icon rather than parse
 the log a second time; the doctor also faults a live holder whose log says it is inert, which
 the icon shows green. `modules/tmuxd/src/cells/bucklespring.rs` holds the rules, and
-`AI/tests/modules/test-tmuxd-parity.sh` pins them against goldens.
+`AI/tests/modules/test-tmuxd-cells.sh` holds them to stored native output.
 
 ## Building
 
