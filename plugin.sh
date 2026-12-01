@@ -17,7 +17,6 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TMUX_CONFIG_DIR="${TMUX_CONFIG_DIR:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
 AI_DIR="$TMUX_CONFIG_DIR/AI"
-SELF="$SCRIPT_DIR/plugin.sh"
 # shellcheck source=tmux-ui-lib.sh
 . "$AI_DIR/tmux-ui-lib.sh"
 # shellcheck source=tmux-msg.sh
@@ -29,10 +28,10 @@ BUCKLE_LOG="${BUCKLE_LOG:-$BUCKLE_CACHE_DIR/buckle.log}"
 BUCKLE_PIDFILE="${BUCKLE_PIDFILE:-$BUCKLE_CACHE_DIR/buckle.pid}"
 BUCKLE_SETTINGS="${BUCKLE_SETTINGS:-$BUCKLE_CACHE_DIR/settings}"
 
-# The profile enumeration is shared by the shell menu, action validator, and
-# compiled native-menu authority.  A profile name is a directory component,
-# never an arbitrary path supplied by a menu callback.
-buckle_profile_rows() { # prints value<TAB>legacy menu label
+# The profile enumeration is shared by the action validator and the compiled
+# native-menu authority.  A profile name is a directory component, never an
+# arbitrary path supplied by a menu callback.
+buckle_profile_rows() { # prints value<TAB>menu label
   printf 'default\tIBM Model-M%s(default)\n' "$TMUX_MENU_FS"
   local dir name
   [[ -d "$BUCKLE_DIR/wav-klack" ]] || return 0
@@ -104,7 +103,7 @@ read_prefs() {
 }
 
 # The selected profile: the last one started (@buckle_profile), else the
-# built-in default. Single source for the settings file and the menu mark.
+# built-in default. Single source for the settings file and the toggle's start.
 current_profile() {
   local p="${PREF_PROFILE:-default}"
   buckle_profile_valid "$p" || p=default
@@ -112,9 +111,9 @@ current_profile() {
 }
 
 # The selected gain (volume) percent; default 100 (full) when unset, then snapped onto the
-# nearest TMUX_VOLUME_LEVELS member (tmux_volume_snap) so both consumers, the settings file
-# and the menu's bold mark, always get a canonical offered level: a persisted orphan (a value
-# dropped from the level list) can't play or bold at a level no menu row marks.
+# nearest TMUX_VOLUME_LEVELS member (tmux_volume_snap) so the settings file always gets a
+# canonical offered level: a persisted orphan (a value dropped from the level list) can't
+# play at a level no menu row marks.
 current_gain() {
   tmux_volume_snap "${PREF_GAIN:-100}"
 }
@@ -326,36 +325,26 @@ do_gain() {
   apply_settings
 }
 
-# Commit the quiet-hours prompt. The shared helper owns the parse and the paired write. The
-# menu's row (tmux_menu_quiet_row) and the native router pass the typed text as --value; an
-# older row left it in @buckle_quiet_input, which the helper reads and unsets. Reopen
-# through a detached tmux job; keeping this menu shell alive would make it the accidental
-# parent of anything it started.
-do_quiet_commit() { # [--native] [--ui] [BACK] [--value TEXT]
-  local native=0 back="" value_set=0 value="" committed=1
+# Commit the quiet-hours prompt's literal text. The shared helper owns the parse and the
+# paired write; this script the rejection feedback and the daemon's reread. tmuxd's
+# callback passes `--native --ui --value TEXT` (menu.rs buckle_shell_action), and its
+# BUCKLESPRING menu reopens itself.
+do_quiet_commit() { # [--native] [--ui] --value TEXT
+  local value_set=0 value=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
-      --native) native=1 ;;
-      --ui) ;;
+      --native|--ui) ;;
       --value) shift; [ "$#" -gt 0 ] || return 2; value="$1"; value_set=1 ;;
-      *) back="$1" ;;
+      *) return 2 ;;
     esac
     shift
   done
-  if [ "$value_set" = 1 ]; then
-    tmux_quiet_commit @buckle_quiet_input @buckle_quiet_from @buckle_quiet_to "$value" && committed=0
-  else
-    tmux_quiet_commit @buckle_quiet_input @buckle_quiet_from @buckle_quiet_to && committed=0
-  fi
-  if [ "$committed" = 0 ]; then
+  [ "$value_set" = 1 ] || return 2
+  if tmux_quiet_commit @buckle_quiet_from @buckle_quiet_to "$value"; then
     apply_settings   # tmux_quiet_commit already committed the pair durably
   else
     tmux_msg --class notice "$TMUX_QUIET_HINT"
   fi
-  # The native menu router owns its validated callback and sticky reopen.  The
-  # shell owns only parse, persistence, and rejection feedback.
-  [ "$native" = 1 ] && return 0
-  tmux run-shell -b "TMUX_MENU_SELECT=${TMUX_MENU_SELECT:-} '$SELF' menu - $back" >/dev/null 2>&1 || true
 }
 
 # Reconcile persisted intent without interactive UI. Init, attach, and restore share it,
@@ -400,8 +389,8 @@ do_init() {
   reconcile_intent
 }
 
-# The daemon's cell is the one judge of a refused keyboard tap; the menu and the
-# doctor read its published verdict instead of parsing the log a second time.
+# The daemon's cell is the one judge of a refused keyboard tap; the doctor reads its
+# published verdict (as tmuxd's menu does) instead of parsing the log a second time.
 denied_published() {
   local published
   published="$(tmux show -gqv @buckle_icon_color 2>/dev/null)" || return 1
@@ -412,77 +401,6 @@ denied_published() {
 # terminal that started the tmux server, in Input Monitoring.
 open_perms() {
   open "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
-}
-
-show_menu() {
-  local back_b64="${1:-}"
-  read_prefs || true
-  local current; current="$(current_profile)"
-  # Sticky reopen is declared once as constructor metadata. Toggle rows stay pure; compose
-  # derives each row's index and owns the action + reopen chain.
-  local reopen="$SELF menu -${back_b64:+ $back_b64}"
-  local -a rows=("self"$'\t'"$reopen")
-
-  # Profile picker and action validator consume this same enumeration.
-  local -a items=()
-  local value label name="" gain_key
-  while IFS=$'\t' read -r value label; do
-    items+=( "$value"$'\t'"$label" )
-    [ "$value" = "$current" ] && name=${label%%"$TMUX_MENU_FS"*}
-  done < <(buckle_profile_rows)
-  # More profiles than a menu draws inline take their own submenu, whose row names the
-  # choice (CLAUDE/menus/rows.md, "Choice rows"); the volume's keys then start at 1.
-  if [ "${#items[@]}" -gt "$TMUX_MENU_INLINE_MAX" ]; then
-    rows+=("submenu"$'\t'"Profile · ${name:-$current}"$'\t'f$'\t'"run-shell -b '$SELF profile-menu {MENU_BACK}'")
-    gain_key=1
-  else
-    tmux_menu_radio_rows rows "$current" "$SELF start" 0 "${items[@]}"
-    gain_key=${#items[@]}
-  fi
-
-  # Divider between the sound-picker section and the volume section, then the volume group
-  # (keys continue after inline profiles: next free key = item count). Bold the EFFECTIVE
-  # level (quiet window applied), not the raw @buckle_gain, so the mark matches what buckle
-  # actually plays right now — symmetric with notif.
-  rows+=("separator")
-  tmux_menu_volume_rows rows \
-    "$(tmux_volume_effective "$(current_gain)" "$(quiet_from)" "$(quiet_to)")" \
-    "$SELF gain" "$gain_key"
-
-  # Separator + the quiet window that caps those levels — same shared row as notif's, and
-  # ABOVE the conditional permission row below so every sticky index baked in at build time
-  # stays valid in the rebuilt menu (docs/ui/menus.md).
-  rows+=("separator")
-  tmux_menu_quiet_row rows "$(quiet_from)" "$(quiet_to)" h \
-    "$SELF quiet-commit${back_b64:+ $back_b64}"
-
-  # (existing) separator + Running toggle — serves as the volume|toggle divider. The checked,
-  # bold checkbox marks the daemon as running, matching every other stateful toggle.
-  rows+=("separator")
-  local running; is_running && running=on || running=off
-  rows+=("toggle"$'\t'"$(tmux_menu_label on Running "$running")"$'\t's$'\t'"$SELF toggle")
-
-  # One-click fix affordance: only while the cell shows a refused keyboard tap.
-  # One-shot (no reopen) — opening System Settings takes focus away from tmux anyway.
-  if denied_published; then
-    rows+=("separator")
-    rows+=("direct"$'\t''⚠ Input Monitoring → open Settings'$'\t'p$'\t'"$(tmux_menu_action "$SELF open-perms")")
-  fi
-
-  tmux_menu_show BUCKLESPRING "$(tmux_menu_decode "$back_b64")" "${rows[@]}"
-}
-
-# PROFILE: the profiles, a group longer than BUCKLESPRING draws inline, as this menu's one
-# radio on keys 1 up; a press reopens it on the choice, and Back reaches BUCKLESPRING.
-show_profile_menu() { # back
-  local back_b64="${1:-}" value label
-  read_prefs || true
-  local -a rows=("self"$'\t'"$SELF profile-menu${back_b64:+ $back_b64}") items=()
-  while IFS=$'\t' read -r value label; do
-    items+=( "$value"$'\t'"$label" )
-  done < <(buckle_profile_rows)
-  tmux_menu_radio_rows rows "$(current_profile)" "$SELF start" 1 "${items[@]}"
-  tmux_menu_show PROFILE "$(tmux_menu_decode "$back_b64")" "${rows[@]}"
 }
 
 do_doctor() {
@@ -543,17 +461,15 @@ case "${1:-}" in
   purge)         : ;;                 # core's teardown stops the daemon; cache removal is core-owned
   doctor)        do_doctor ;;
   attach)        reconcile_intent ;;  # attach restarts a dead daemon
-  menu)          if [ "${2:-}" = - ]; then show_menu "${3:-}"; else show_menu "${2:-}"; fi ;;
-  profile-menu)  show_profile_menu "${2:-}" ;;
   start)         do_start "${2:-default}" ;;
   stop)          do_stop ;;
   toggle)        do_toggle ;;
   gain)          do_gain "${2:?missing percent}" ;;
-  quiet-commit)  shift; do_quiet_commit "$@" ;;      # prompt round-trip target from the menu's quiet row
+  quiet-commit)  shift; do_quiet_commit "$@" ;;      # tmuxd's quiet row commits through here
   menu-authority) menu_authority ;;
   profile-valid) buckle_profile_valid "${2:-}" ;;
   restore)       reconcile_intent ;;
   icon-refresh)  refresh_icon ;;
   open-perms)    open_perms ;;
-  *)             printf 'Usage: plugin.sh init|teardown|purge|doctor|attach|menu|start|stop|toggle|gain|quiet-commit|menu-authority|profile-valid|restore|icon-refresh|open-perms\n'; exit 1 ;;
+  *)             printf 'Usage: plugin.sh init|teardown|purge|doctor|attach|start|stop|toggle|gain|quiet-commit --value <text>|menu-authority|profile-valid|restore|icon-refresh|open-perms\n'; exit 1 ;;
 esac

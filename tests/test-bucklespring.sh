@@ -1,18 +1,14 @@
 #!/usr/bin/env bash
-# Bucklespring plugin menu + lifecycle coverage.
+# Bucklespring plugin lifecycle coverage. tmuxd draws the BUCKLESPRING menu (its tests are
+# menu.rs's); this suite proves the actions its rows reach here: the daemon's own pidfile
+# claim, settings delivered by SIGHUP instead of a relaunch, the detached launch every
+# platform shares, and init/restore reconciliation without a build popup.
 #
-# Menu coverage asserts every actionable archetype (profile radio, volume radio, Running
-# toggle) receives the constructor-derived sticky reopen. Lifecycle coverage proves the
-# daemon's own pidfile claim, settings delivered by SIGHUP instead of a relaunch, the
-# detached launch every platform shares, and init/restore reconciliation without a build
-# popup.
-#
-# SEAM: plugin.sh's CLI case has no source-guard (sourcing it would run the case),
-# so we run `menu` as a SUBPROCESS behind a display-menu-capturing `tmux` shim (mirrors
-# test-notif.sh / test-dashboard.sh). `show_menu` reaches the world only through `tmux show`
-# (→ the isolated -L server), and every process question goes through THIS suite's pidfile
-# (BUCKLE_PIDFILE under its own cache root) and a fake buckle; nothing real is launched or
-# built. There is deliberately no `pgrep` shim: identity is the pidfile, so the production
+# SEAM: plugin.sh's CLI case has no source-guard (sourcing it would run the case), so each
+# verb runs as a SUBPROCESS behind a capturing `tmux` shim. It reaches the world only through
+# `tmux show` (→ the isolated -L server), and every process question goes through THIS suite's
+# pidfile (BUCKLE_PIDFILE under its own cache root) and a fake buckle; nothing real is launched
+# or built. There is deliberately no `pgrep` shim: identity is the pidfile, so the production
 # daemon on this machine is invisible here by construction, and the suite proves that.
 #
 # LANE: integration
@@ -63,8 +59,8 @@ trap cleanup EXIT
 # shellcheck source=AI/tmux-ui-lib.sh
 . "$TMUX_CONFIG_DIR/AI/tmux-ui-lib.sh"   # tmux_quiet_* / tmux_volume_* — the shell half of the parity case
 
-# Capturing tmux shim: capture `display-menu` argv (one per line) to MENU_ARGS,
-# record `display-popup` argv, a word a line, and the launch of a registered popup that
+# Capturing tmux shim: capture `display-menu` argv (one per line) to MENU_ARGS (a verb that
+# drew a menu shows), record `display-popup` argv, a word a line, and the launch of a registered popup that
 # `tmuxd popup open` runs (the build popup — an UNATTENDED path must never open one),
 # suppress deferred run-shell children, and pass everything else through to the isolated
 # -L server.
@@ -246,122 +242,24 @@ test_native_menu_authority() {
     "$(tmux show -gqv @menu_buckle_pidfile)"
 }
 
-# --- The menu is present and every actionable row chains the reopen (sticky) --------
-test_menu_sticky() {
-  local bdir; bdir="$(cd "$HERE/.." && pwd)"
-  local reopen="$bdir/plugin.sh menu -"
-
-  if ! TMUX_MENU_RETAIN_PARENT=1 TMUX_MENU_INTERACTIVE=1 \
-    bash "$BUCKLE" menu </dev/null; then
-    skip "buckle: \`menu\` did not run (submodule missing?) — cannot assert rows"
-    return 0
-  fi
-  local dump; dump="$(cat "$MENU_ARGS")"
-
-  assert_contains "buckle: title present"                              "$dump" "BUCKLESPRING"
-  # The profiles are the built-in default and one per wav-klack pack. More than a menu draws
-  # inline (TMUX_MENU_INLINE_MAX) take their own submenu, whose row names the choice; fewer
-  # stay inline. Either way their radio is the one engine's.
-  local packs profiles_dump profiles_reopen="$reopen"
-  packs=$(find "$bdir/wav-klack" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')
-  if [ "$((packs + 1))" -gt "$TMUX_MENU_INLINE_MAX" ]; then
-    assert_contains "buckle: the profiles fold into a submenu named for the choice" \
-      "$dump" $'Profile · IBM Model-M\nf\n'
-    assert_contains "buckle: the profile row opens PROFILE" "$dump" "profile-menu"
-    assert_not_contains "buckle: no profile row stays inline" "$dump" 'start "default"'
-    assert_contains "buckle: the volume's keys start at 1" "$dump" $'\n1\n'
-    TMUX_MENU_RETAIN_PARENT=1 TMUX_MENU_INTERACTIVE=1 bash "$BUCKLE" profile-menu </dev/null
-    profiles_dump="$(cat "$MENU_ARGS")"
-    profiles_reopen="$bdir/plugin.sh profile-menu"
-    assert_contains "buckle: PROFILE title present" "$profiles_dump" "PROFILE"
-  else
-    profiles_dump=$dump
-  fi
-  assert_contains "buckle: default profile uses constructor-owned tag join" \
-    "$profiles_dump" "IBM Model-M  (default)"
-  # Profile radio (the built-in default is always present), volume radio (100 is always a
-  # level), and the Running toggle each chain the interactive update marker, selection, and reopen
-  # via tmux_menu_action so the reopened menu keeps its highlight. Only the default profile's
-  # index (0) is pinned: the volume/toggle indices shift with the number of wav-klack packs
-  # the submodule ships, so those assert the prefix without the number (index math is locked
-  # exactly by the notif/awake/name-color/dashboard tests).
-  assert_contains "buckle: profile row chains reopen + selection"      "$profiles_dump" "start \"default\" ; TMUX_MENU_UPDATE=1 TMUX_MENU_SELECT=0 $profiles_reopen"
-  assert_contains "buckle: volume row (100%) chains reopen (sticky)"  "$dump" "gain \"100\" ; TMUX_MENU_UPDATE=1 TMUX_MENU_SELECT="
-  assert_contains "buckle: Running row chains reopen (sticky)"        "$dump" "toggle ; TMUX_MENU_UPDATE=1 TMUX_MENU_SELECT="
-  assert_contains "buckle: daemon toggle is the Running checkbox"     "$dump" "Running"
-  assert_not_contains "buckle: the retired Start verb toggle is gone" "$dump" $'\nStart\n'
-  assert_not_contains "buckle: the retired Stop verb toggle is gone"  "$dump" $'\nStop\n'
-}
-
-# --- The permission row follows the daemon's published verdict ----------------
-# The status cell is the one judge of a refused keyboard tap; the menu offers the Input
-# Monitoring pane only while the published icon is the permission form.
-test_menu_permission_row() {
-  tmux set -gu @buckle_icon_color
-  bash "$BUCKLE" menu </dev/null
-  assert_not_contains "buckle permission: no row without a refused tap" "$(cat "$MENU_ARGS")" "Input Monitoring"
-  tmux set -g @buckle_icon_color "${TMUX_ORANGE}${TMUX_BUCKLE_ICON}${TMUX_RESET}"
-  bash "$BUCKLE" menu </dev/null
-  assert_contains "buckle permission: a refused tap offers the pane" "$(cat "$MENU_ARGS")" "Input Monitoring → open Settings"
-  assert_contains "buckle permission: the row opens the pane" "$(cat "$MENU_ARGS")" "open-perms"
-  tmux set -g @buckle_icon_color "${TMUX_GREEN}${TMUX_BUCKLE_ICON}${TMUX_RESET}"
-  bash "$BUCKLE" menu </dev/null
-  assert_not_contains "buckle permission: a running icon hides it" "$(cat "$MENU_ARGS")" "Input Monitoring"
-  tmux set -gu @buckle_icon_color
-}
-
-# --- The quiet row: default OFF, and a set window shown + editable ------------
-# Buckle's window defaults to off (from == to) — dimming here is opt-in, unlike notif's
-# preserved 20:00–07:00 — and the row is the only place it is visible or changeable. The
-# prompt round-trip is built entirely by the shared row builder, so this also pins that
-# plugin.sh needs no `quiet-edit` subcommand of its own.
-test_menu_quiet_row() {
-  local bdir; bdir="$(cd "$HERE/.." && pwd)"
-  tmux set -gu @buckle_quiet_from 2>/dev/null || true
-  tmux set -gu @buckle_quiet_to 2>/dev/null || true
-  if ! bash "$BUCKLE" menu </dev/null; then
-    skip "buckle: \`menu\` did not run (submodule missing?) — cannot assert the quiet row"
-    return 0
-  fi
-  local dump; dump="$(cat "$MENU_ARGS")"
-  assert_contains "buckle quiet: unset window reads off" "$dump" "Quiet hours: off"
-  assert_contains "buckle quiet: row carries the prompt round-trip" "$dump" \
-    "$TMUX_CONFIG_DIR/AI/tmux-prompt.sh --history quiet-hours --context"
-  assert_contains "buckle quiet: prompt uses the literal-value executable path" "$dump" \
-    "--allow-empty --exec -- /usr/bin/env TMUX_MENU_SELECT="
-  assert_contains "buckle quiet: commit target is this script"      "$dump" \
-    "$bdir/plugin.sh quiet-commit --value @@VAL@@"
-
-  # A set window shows itself, and the prompt pre-fills with the same label (which
-  # tmux_quiet_parse accepts back verbatim, en dash included).
-  tmux set -g @buckle_quiet_from 1200
-  tmux set -g @buckle_quiet_to 420
-  bash "$BUCKLE" menu </dev/null
-  dump="$(cat "$MENU_ARGS")"
-  assert_contains "buckle quiet: set window is shown"   "$dump" "Quiet 20:00–07:00"
-  assert_contains "buckle quiet: prompt pre-fills with the label" "$dump" "--initial '20:00–07:00'"
-  tmux set -gu @buckle_quiet_from 2>/dev/null || true
-  tmux set -gu @buckle_quiet_to 2>/dev/null || true
-}
-
 # --- quiet-commit: parse → persist → the settings file → SIGHUP ---------------
-# The daemon rereads its settings file on SIGHUP, so a live daemon learns a new window
-# without a relaunch; a stopped one stays stopped, exactly as picking a volume does.
+# tmuxd's quiet row commits the typed text as one literal argument. The daemon rereads its
+# settings file on SIGHUP, so a live daemon learns a new window without a relaunch; a stopped
+# one stays stopped, exactly as picking a volume does. tmuxd's menu reopens itself, so the
+# commit draws and reopens nothing.
+quiet_commit() { BUCKLE_DIR="$FAKE_BUCKLE_DIR" bash "$BUCKLE" quiet-commit --native --ui --value "$1"; }
 test_quiet_commit_signals_running() {
+  local rc
   rm -f "$BUCKLE_LAUNCH_LOG"
   mark_running
   tmux set -g @buckle_gain 50
   tmux set -g @buckle_profile default
-  tmux set -g @buckle_quiet_input "22:30–06:00"
+  : > "$RUN_SHELL_LOG"; : > "$MENU_ARGS"
 
-  BUCKLE_DIR="$FAKE_BUCKLE_DIR" bash "$BUCKLE" quiet-commit
+  quiet_commit "22:30–06:00"
 
-  assert_eq "buckle quiet-commit: window parsed to minutes (from)" "1350" \
-    "$(tmux show -gqv @buckle_quiet_from)"
-  assert_eq "buckle quiet-commit: window parsed to minutes (to)"   "360" \
-    "$(tmux show -gqv @buckle_quiet_to)"
-  assert_eq "buckle quiet-commit: input placeholder unset again"   "" \
-    "$(tmux show -gqv @buckle_quiet_input)"
+  assert_eq "buckle quiet-commit: window parsed to minutes" "1350 360" \
+    "$(tmux show -gqv @buckle_quiet_from) $(tmux show -gqv @buckle_quiet_to)"
   # The quiet LEVEL is still derived from TMUX_VOLUME_LEVELS in the shell, so the level
   # domain stays single-sourced.
   assert_eq "buckle quiet-commit: window + floor reach the settings file" \
@@ -369,34 +267,27 @@ test_quiet_commit_signals_running() {
     "$(settings | tr '\n' ' ' | sed 's/ $//')"
   assert_rc0 "buckle quiet-commit: the live daemon is told to reread" wait_hups 1
   assert_eq "buckle quiet-commit: and is never relaunched" "0" "$(launch_count)"
-  assert_contains "buckle quiet-commit: menu reopen is detached" \
-    "$(cat "$RUN_SHELL_LOG")" "plugin.sh' menu -"
+  assert_eq "buckle quiet-commit: no menu is reopened" "" "$(cat "$RUN_SHELL_LOG")"
+  assert_eq "buckle quiet-commit: no menu is drawn" "" "$(cat "$MENU_ARGS")"
 
   # Junk is refused without disturbing the stored window, and a stopped buckle stays stopped.
   clear_running
   rm -f "$BUCKLE_LAUNCH_LOG"
-  tmux set -g @buckle_quiet_input "sometimes"
-  BUCKLE_DIR="$FAKE_BUCKLE_DIR" bash "$BUCKLE" quiet-commit
+  quiet_commit "sometimes"
   assert_eq "buckle quiet-commit: junk leaves the window intact" "1350" \
     "$(tmux show -gqv @buckle_quiet_from)"
   assert_eq "buckle quiet-commit: a stopped buckle is not started" "0" "$(launch_count)"
+  # Without the text there is nothing to commit.
+  rc=0; BUCKLE_DIR="$FAKE_BUCKLE_DIR" bash "$BUCKLE" quiet-commit --native --ui || rc=$?
+  assert_eq "buckle quiet-commit: no text is refused" 2 "$rc"
+  assert_eq "buckle quiet-commit: and writes nothing" "1350" "$(tmux show -gqv @buckle_quiet_from)"
 
   # Empty is a deliberate "off" (--allow-empty), not a cancel.
   mark_running
-  tmux set -g @buckle_quiet_input ""
-  BUCKLE_DIR="$FAKE_BUCKLE_DIR" bash "$BUCKLE" quiet-commit
+  quiet_commit ""
   assert_eq "buckle quiet-commit: empty commits OFF (from == to)" "0 0" \
     "$(tmux show -gqv @buckle_quiet_from) $(tmux show -gqv @buckle_quiet_to)"
   assert_contains "buckle quiet-commit: off reaches the settings file" "$(settings)" $'quiet_from=0\nquiet_to=0'
-
-  # The menu's row and the native router pass the typed text as a literal --value; the
-  # router adds --native --ui and reopens its own menu, never the shell's.
-  : > "$RUN_SHELL_LOG"
-  BUCKLE_DIR="$FAKE_BUCKLE_DIR" bash "$BUCKLE" quiet-commit --native --ui --value "21:00-07:00"
-  assert_eq "buckle quiet-commit: a literal --value commits" "1260 420" \
-    "$(tmux show -gqv @buckle_quiet_from) $(tmux show -gqv @buckle_quiet_to)"
-  assert_rc1 "buckle quiet-commit: the native router's call reopens no shell menu" \
-    rg -q -F "menu -" "$RUN_SHELL_LOG"
   clear_running
 }
 
@@ -821,9 +712,6 @@ test_interactive_build_popup_is_words() {
 }
 
 test_native_menu_authority
-test_menu_sticky
-test_menu_permission_row
-test_menu_quiet_row
 test_quiet_commit_signals_running
 test_gain_signals_running
 test_pidfile_start_stop

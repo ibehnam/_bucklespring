@@ -4,15 +4,14 @@ The plugin controller (`plugin.sh`) owns start and stop, profile, gain, quiet ho
 
 ## Profiles and menus
 
-`buckle_profile_rows` supplies the ordered profile list to the shell menu, launch validator,
-and compiler-only `menu-authority` command. The compiler executes this owner and mirrors its
-profiles and absolute pidfile path for native menus. Validation runs again when an action
-executes, so a removed profile can never become the daemon's setting. See [the lessons](lessons/lifecycle.md).
+`buckle_profile_rows` supplies the ordered profile list to the launch validator and the
+compiler-only `menu-authority` command. The compiler executes this owner and mirrors its
+profiles and absolute pidfile path for tmuxd's menus, the only ones. Validation runs again when
+an action executes, so a removed profile can never become the daemon's setting. See [the lessons](lessons/lifecycle.md).
 
-More profiles than a menu draws inline (`TMUX_MENU_INLINE_MAX`, five) take their own menu,
+More profiles than a menu draws inline (`INLINE_MAX` in the composer, five) take their own menu,
 PROFILE, a radio on keys 1 up whose press reopens it on the choice. BUCKLESPRING's `Profile ·
-<name>` row (f) names the choice and opens it, and the gain's radio then takes keys 1 to 3. Both
-the native menu and the shell twin fold the same way.
+<name>` row (f) names the choice and opens it, and the gain's radio then takes keys 1 to 3.
 
 ## Identity
 
